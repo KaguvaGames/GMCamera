@@ -1,0 +1,10 @@
+{
+  "$GMScript":"v1",
+  "%Name":"GMCamera_tools",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"GMCamera_tools",
+  "parent":{"name":"GMCamera","path":"folders/GMCamera.yy",},
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

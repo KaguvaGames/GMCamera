@@ -1,0 +1,8 @@
+# build trees (CMake, Igor), downloads, test output
+/out/
+/_dl/
+/_extgen*/
+**/output/
+source/GMCamera_gml/extensions/GMCamera/source/build/
+*.user
+.vs/

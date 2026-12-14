@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "until": "GMCAM: RESULT",
+      "timeout": 180000
+    },
+    {
+      "shot": "tests"
+    },
+    {
+      "until": "GMCAM: SHOT live",
+      "timeout": 30000
+    },
+    {
+      "shot": "live"
+    },
+    {
+      "until": "GMCAM: SHOT grid",
+      "timeout": 30000
+    },
+    {
+      "shot": "grid"
+    },
+    {
+      "eval": "(() => { const g = window.GMCameraFrames, cams = g.openCameras(), f = g.latest(cams[0], 0), r = { version: g.version, cams: cams.length };\nif (f) { const c = document.createElement('canvas'); c.width = f.width; c.height = f.height; const x = c.getContext('2d'); x.drawImage(f.source, 0, 0);\nr.frame = [f.width, f.height, f.rotation, f.mirrored, f.facing, f.id > 0, f.timestamp > 0]; r.yellow = [...x.getImageData(f.width * 0.19, f.height * 0.1, 1, 1).data]; r.again = g.latest(cams[0], f.id + 1000); }\nconst s = document.createElement('canvas'); s.width = 64; s.height = 32; s.getContext('2d').fillRect(0, 0, 64, 32); const h = g.createSource('xr', 'XR camera', 'back', 64, 32, 30);\nr.source = h; r.push = g.pushSource(h, s, 0); g.destroySource(h); return 'HANDOFF ' + JSON.stringify(r); })()"
+    }
+  ]
+}

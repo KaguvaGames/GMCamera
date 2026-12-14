@@ -1,0 +1,62 @@
+set(SRC_DIR ${CMAKE_CURRENT_LIST_DIR})
+set(TP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../third_party)
+
+# GameMaker iOS integration (optional, extgen)
+set(EXT_GM_XCODEPROJ_OVERRIDE "/ABS/PATH/TO/GAME.xcodeproj" CACHE STRING "" FORCE)
+set(EXT_GM_APP_TARGET_OVERRIDE "" CACHE STRING "" FORCE)
+set(EXT_PUBLIC_HEADERS_IOS
+    "${CMAKE_SOURCE_DIR}/src/ios/${PROJECT_NAME}_ios.h;${CMAKE_SOURCE_DIR}/code_gen/ios/${PROJECT_NAME}Internal_ios.h"
+    CACHE STRING "Semicolon-separated list of public headers to embed in the iOS xcframework")
+set(EXT_PUBLIC_HEADERS_TVOS "" CACHE STRING "")
+
+# The engine and the extension's functions: the same on every platform
+file(GLOB TARGET_SRCS CONFIGURE_DEPENDS "${SRC_DIR}/core/*.cpp" "${SRC_DIR}/native/*.cpp")
+list(APPEND TARGET_SRCS "${SRC_DIR}/backends/backend_test.cpp")
+
+if(WIN32)
+  list(APPEND TARGET_SRCS "${SRC_DIR}/backends/backend_sdl.cpp" "${SRC_DIR}/backends/sdl_platform_win.cpp")
+elseif(APPLE)
+  if(CMAKE_OSX_SYSROOT MATCHES "iphone")
+    list(APPEND TARGET_SRCS "${SRC_DIR}/ios/${PROJECT_NAME}_ios.mm" "${SRC_DIR}/backends/backend_ios.mm")
+  else()
+    list(APPEND TARGET_SRCS "${SRC_DIR}/backends/backend_sdl.cpp" "${SRC_DIR}/backends/sdl_platform_mac.mm")
+  endif()
+elseif(ANDROID)
+  list(APPEND TARGET_SRCS "${SRC_DIR}/backends/backend_android.cpp")
+else()
+  list(APPEND TARGET_SRCS "${SRC_DIR}/backends/backend_sdl.cpp" "${SRC_DIR}/backends/sdl_platform_linux.cpp")
+endif()
+target_sources(${PROJECT_NAME} PRIVATE ${TARGET_SRCS})
+target_include_directories(${PROJECT_NAME} PRIVATE "${SRC_DIR}")
+
+if(CMAKE_OSX_SYSROOT MATCHES "iphone")
+  set_source_files_properties("${SRC_DIR}/backends/backend_ios.mm" TARGET_DIRECTORY ${PROJECT_NAME} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+elseif(APPLE)
+  set_source_files_properties("${SRC_DIR}/backends/sdl_platform_mac.mm" TARGET_DIRECTORY ${PROJECT_NAME} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "-framework AVFoundation" "-framework Foundation")
+elseif(WIN32)
+  target_link_libraries(${PROJECT_NAME} PRIVATE cfgmgr32 setupapi)
+elseif(ANDROID)
+  target_link_options(${PROJECT_NAME} PRIVATE "-Wl,-z,max-page-size=16384")
+elseif(UNIX)
+  # Export only what GameMaker and other extensions look up: with GCC, the rest (extgen's gm:: classes, ZXing) would
+  # become one copy shared by every extension in the game
+  target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--version-script=${SRC_DIR}/linux_exports.map")
+endif()
+
+# ZXing-C++ (C++20), readers only. Compiled into this library: a separate static library would not reach the iOS xcframework.
+set(ZXING_DIR "${TP_DIR}/zxing")
+file(GLOB_RECURSE ZXING_SRCS CONFIGURE_DEPENDS "${ZXING_DIR}/src/*.cpp")
+list(APPEND ZXING_SRCS "${ZXING_DIR}/zueci_unit.cpp")
+target_sources(${PROJECT_NAME} PRIVATE ${ZXING_SRCS})
+target_include_directories(${PROJECT_NAME} PRIVATE "${ZXING_DIR}/src")
+set(ZXING_FLAGS ZXING_INTERNAL)
+if(MSVC)
+  list(APPEND ZXING_FLAGS _SCL_SECURE_NO_WARNINGS _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS NOMINMAX)
+  set_source_files_properties(${ZXING_SRCS} TARGET_DIRECTORY ${PROJECT_NAME} PROPERTIES COMPILE_DEFINITIONS "${ZXING_FLAGS}" COMPILE_OPTIONS "/utf-8;/w;/std:c++20")
+  set_source_files_properties("${SRC_DIR}/core/cam_scan.cpp" TARGET_DIRECTORY ${PROJECT_NAME} PROPERTIES COMPILE_OPTIONS "/std:c++20")
+  target_compile_options(${PROJECT_NAME} PRIVATE /utf-8)
+else()
+  set_source_files_properties(${ZXING_SRCS} TARGET_DIRECTORY ${PROJECT_NAME} PROPERTIES COMPILE_DEFINITIONS "${ZXING_FLAGS}" COMPILE_OPTIONS "-w;-std=c++20")
+  set_source_files_properties("${SRC_DIR}/core/cam_scan.cpp" TARGET_DIRECTORY ${PROJECT_NAME} PROPERTIES COMPILE_OPTIONS "-std=c++20")
+endif()

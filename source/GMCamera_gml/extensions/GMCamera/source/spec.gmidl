@@ -1,0 +1,538 @@
+[gml_api]
+module GMCamera;
+
+// GMCamera: real-time camera capture for GameMaker: live picture on a surface, photos, QR and barcode scanning,
+// torch, zoom, exposure and focus. Functions start with device_camera_ because camera_* are GameMaker's own view
+// cameras.
+//
+// Windows, macOS, Linux: SDL 3's camera subsystem. Android: CameraX. iOS: AVFoundation. HTML5: getUserMedia (https
+// pages and localhost only). Codes are read by ZXing-C++ (browsers: the BarcodeDetector API, or ZXing as WebAssembly).
+//
+// Flow: device_camera_request_permission() -> device_camera_open("", options, callback) -> every step
+// device_camera_update(cam) -> device_camera_draw(cam, x, y, w, h), or device_camera_get_surface(cam) for a normal
+// upright surface -> device_camera_close(cam). Those helpers are in scripts/GMCamera_tools.
+//
+// The camera runs on its own thread and always keeps only the newest frame: a slow game skips frames, it never lags
+// behind. device_camera_update() uploads a frame only when it is new. Events come through callbacks on the game's
+// thread at the start of a later frame. There is never a callback per frame.
+//
+// Camera handles are integers > 0. Functions that create one return it or a negative DeviceCameraError; functions that
+// change something return a DeviceCameraError (Ok = 0). device_camera_last_error() explains the last failure.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global, bind = typed_gml]
+enum DeviceCameraError : int32
+{
+    Ok = 0,
+    InvalidHandle = -1,      // not an open camera
+    InvalidArgument = -2,    // a bad value (device_camera_last_error says which)
+    NotFound = -3,           // no camera with that id or facing
+    PermissionDenied = -4,   // the player or the system does not allow the camera
+    InUse = -5,              // another program has the camera, or it is already open in this game
+    OpenFailed = -6,         // the camera is there but could not be started
+    Disconnected = -7,       // the camera was unplugged (the handle stays valid until device_camera_close)
+    Unsupported = -8,        // this platform or this camera can't do it
+    Busy = -9,               // the same request is already running (photo, permission)
+    NotReady = -10,          // still opening: wait for the Opened event, or no frame has arrived yet
+    IoFailed = -11,          // the photo file could not be written
+    Cancelled = -12,         // the camera was closed, or device_camera_shutdown, before it finished
+    Failed = -13             // anything else (device_camera_last_error has the system's words)
+}
+
+[global, bind = typed_gml]
+enum DeviceCameraPermission : int32
+{
+    NotDetermined = 0,       // the player was not asked yet: device_camera_request_permission
+    Denied = 1,              // refused: only the system's settings can change it
+    Restricted = 2,          // blocked by the system (parental controls, company policy)
+    Granted = 3              // also on systems that don't ask (Windows classic apps, Linux)
+}
+
+[global, bind = typed_gml]
+enum DeviceCameraFacing : int32
+{
+    Unknown = 0,
+    Front = 1,               // looks at the player
+    Back = 2,
+    External = 3             // a USB camera, a virtual camera or a published source
+}
+
+[global, bind = typed_gml]
+enum DeviceCameraState : int32
+{
+    Closed = 0,              // not an open handle
+    Opening = 1,
+    Running = 2,
+    Paused = 3,              // device_camera_set_paused
+    Interrupted = 4,         // the system took the camera for a while (phone call, app in the background)
+    Failed = 5               // unplugged or broken: only device_camera_close is left
+}
+
+[global, bind = typed_gml]
+enum DeviceCameraEventType : int32
+{
+    Opened = 0,              // frames are coming (width, height and fps are the real ones)
+    Failed = 1,              // it could not be opened (error, message). Close the handle
+    Disconnected = 2,        // unplugged, or the system took it for good. Close the handle
+    Interrupted = 3,         // the system paused it; it comes back by itself
+    Resumed = 4,
+    DeviceAdded = 5,         // device_camera_watch: device is the new camera
+    DeviceRemoved = 6        // device_camera_watch
+}
+
+// DeviceCameraOptions.mirror, device_camera_set_mirror
+[global, bind = typed_gml]
+enum DeviceCameraMirror : int32
+{
+    Auto = 0,                // front cameras are shown like a mirror, others are not
+    Off = 1,
+    On = 2
+}
+
+[global, bind = typed_gml]
+enum DeviceCameraFocusMode : int32
+{
+    Continuous = 0,          // the camera keeps focusing by itself
+    Locked = 1               // stays where it is now
+}
+
+[global, bind = typed_gml]
+enum DeviceCameraFlash : int32
+{
+    Off = 0,
+    Auto = 1,
+    On = 2
+}
+
+// Kinds of code for DeviceCameraScanOptions.formats: add them up (DeviceCameraCode.QR | DeviceCameraCode.EAN13)
+[global, bind = typed_gml]
+enum DeviceCameraCode : int32
+{
+    Any = 0,
+    QR = 1,
+    MicroQR = 2,
+    DataMatrix = 4,
+    Aztec = 8,
+    PDF417 = 16,
+    EAN13 = 32,
+    EAN8 = 64,
+    UPCA = 128,
+    UPCE = 256,
+    Code128 = 512,
+    Code39 = 1024,
+    Code93 = 2048,
+    Codabar = 4096,
+    ITF = 8192
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Structs
+// ---------------------------------------------------------------------------------------------------------------------
+
+// A picture size the camera offers
+[global]
+class `[[DeviceCameraFormat]]` prototype Object
+{
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+    [field] property fps_min : real { get; set; }
+    [field] property fps_max : real { get; set; }
+    // What the camera sends: "NV12", "YUY2", "MJPG", "BGRA"... "" when the system doesn't say
+    [field] property pixel : string { get; set; }
+}
+
+[global]
+class `[[DeviceCameraInfo]]` prototype Object
+{
+    // What device_camera_open takes. Stays the same while the camera is plugged in; save it for the next run only with
+    // a fallback
+    [field] property id : string { get; set; }
+    // HTML5: "" until the player allowed the camera
+    [field] property name : string { get; set; }
+    [field, type_hint = `DeviceCameraFacing`]
+    property facing : gmval { get; set; }
+    // Biggest first. HTML5: empty (a browser scales to what you ask for)
+    [field, type_hint = `DeviceCameraFormat[]`]
+    property formats : gmval { get; set; }
+    [field] property has_torch : bool { get; set; }
+}
+
+// device_camera_open: every field is optional
+[global]
+class `[[DeviceCameraOptions]]` prototype Object
+{
+    // The size you would like: the closest one the camera has is used. Default 1280 x 720 (landscape, also on phones
+    // held upright: the picture is turned for you)
+    [field, type_hint = `int32?`]
+    property width : gmval { get; set; }
+    [field, type_hint = `int32?`]
+    property height : gmval { get; set; }
+    // Default 30
+    [field, type_hint = `real?`]
+    property fps : gmval { get; set; }
+    // Which camera an empty device id means. Default Unknown: the first one, a back camera on phones
+    [field, type_hint = `DeviceCameraFacing?`]
+    property facing : gmval { get; set; }
+    // Default Auto
+    [field, type_hint = `DeviceCameraMirror?`]
+    property mirror : gmval { get; set; }
+    // true: GMCamera converts each frame to RGBA on its own thread, so the game's surface is ready RGBA and needs no
+    // shader. Default false: the camera's own YUV goes to the graphics card (a third of the bytes) and
+    // device_camera_draw converts it there
+    [field, type_hint = `bool?`]
+    property rgba : gmval { get; set; }
+}
+
+// The callback argument of device_camera_open and device_camera_watch
+[global]
+class `[[DeviceCameraEvent]]` prototype Object
+{
+    [field, type_hint = `DeviceCameraEventType`]
+    property type : gmval { get; set; }
+    // 0 for device_camera_watch
+    [field] property camera : int32 { get; set; }
+    // A DeviceCameraError (Ok when nothing went wrong)
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    // Opened: the upright picture's size and the camera's frame rate
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+    [field] property fps : real { get; set; }
+    // The camera it is about
+    [field, type_hint = `DeviceCameraInfo?`]
+    property device : gmval { get; set; }
+}
+
+// What an open camera's controls can do and where they are now
+[global]
+class `[[DeviceCameraControls]]` prototype Object
+{
+    [field] property has_torch : bool { get; set; }
+    [field] property torch : bool { get; set; }
+    // 1 = no zoom. zoom_max is 1 when the camera can't zoom; below 1 = ultra wide
+    [field] property zoom_min : real { get; set; }
+    [field] property zoom_max : real { get; set; }
+    [field] property zoom : real { get; set; }
+    // Exposure compensation in EV. Both 0 when the camera has none
+    [field] property exposure_min : real { get; set; }
+    [field] property exposure_max : real { get; set; }
+    [field] property exposure : real { get; set; }
+    [field] property has_focus_point : bool { get; set; }
+    [field] property has_focus_lock : bool { get; set; }
+    [field, type_hint = `DeviceCameraFocusMode`]
+    property focus_mode : gmval { get; set; }
+    // A flash for photos
+    [field] property has_flash : bool { get; set; }
+}
+
+[global]
+class `[[DeviceCameraStats]]` prototype Object
+{
+    // Frames the camera gave since it was opened
+    [field] property captured : real { get; set; }
+    // Frames the game took (device_camera_update, device_camera_read_rgba)
+    [field] property delivered : real { get; set; }
+    // Frames replaced by a newer one before the game took them
+    [field] property skipped : real { get; set; }
+    // Frames per second the camera gives now (the last second or so)
+    [field] property fps : real { get; set; }
+}
+
+[global]
+class `[[DeviceCameraPermissionResult]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field, type_hint = `DeviceCameraPermission`]
+    property permission : gmval { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+}
+
+// device_camera_take_photo: every field is optional
+[global]
+class `[[DeviceCameraPhotoOptions]]` prototype Object
+{
+    // JPEG quality 1-100. Default 90
+    [field, type_hint = `int32?`]
+    property quality : gmval { get; set; }
+    // Default Off. Ignored when the camera has no flash
+    [field, type_hint = `DeviceCameraFlash?`]
+    property flash : gmval { get; set; }
+    // true: save the live picture's newest frame (no pause, the picture's size). false (default): a real photo at the
+    // camera's full size where the system has one (Android, iOS, some browsers); elsewhere it is the live picture too
+    [field, type_hint = `bool?`]
+    property from_video : gmval { get; set; }
+    // Save it flipped like the game shows it. Default false
+    [field, type_hint = `bool?`]
+    property mirrored : gmval { get; set; }
+}
+
+[global]
+class `[[DeviceCameraPhoto]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    [field] property camera : int32 { get; set; }
+    // The path you gave: sprite_add, buffer_load and file_exists take it
+    [field] property path : string { get; set; }
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+    // The file's size in bytes
+    [field] property size : int32 { get; set; }
+}
+
+// device_camera_scan_start: every field is optional
+[global]
+class `[[DeviceCameraScanOptions]]` prototype Object
+{
+    // DeviceCameraCode values added up. Default Any. Fewer kinds = faster and fewer false readings
+    [field, type_hint = `int32?`]
+    property formats : gmval { get; set; }
+    // Milliseconds between two looks. Default 150, at least 30
+    [field, type_hint = `int32?`]
+    property interval_ms : gmval { get; set; }
+    // Only this part of the picture as the game shows it, 0-1 (a frame drawn on the screen). Default all of it
+    [field, type_hint = `real?`]
+    property region_x : gmval { get; set; }
+    [field, type_hint = `real?`]
+    property region_y : gmval { get; set; }
+    [field, type_hint = `real?`]
+    property region_w : gmval { get; set; }
+    [field, type_hint = `real?`]
+    property region_h : gmval { get; set; }
+    // Try harder (turned, blurred, inverted codes), slower. Default true
+    [field, type_hint = `bool?`]
+    property thorough : gmval { get; set; }
+    // true: call back after every look that finds a code, with its new corners (to draw a frame around it). Default
+    // false: only when a code appears or goes
+    [field, type_hint = `bool?`]
+    property follow : gmval { get; set; }
+}
+
+[global]
+class `[[DeviceCameraCodeInfo]]` prototype Object
+{
+    // One DeviceCameraCode value
+    [field] property format : int32 { get; set; }
+    [field] property text : string { get; set; }
+    // [x1, y1, x2, y2, x3, y3, x4, y4]: the corners in the picture as the game shows it (turned and mirrored), 0-1:
+    // device_camera_point_x / _y turn them into drawing positions
+    [field, type_hint = `real[]`]
+    property corners : gmval { get; set; }
+}
+
+[global]
+class `[[DeviceCameraScan]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    // 0 for device_camera_scan_buffer
+    [field] property camera : int32 { get; set; }
+    [field, type_hint = `DeviceCameraCodeInfo[]`]
+    property codes : gmval { get; set; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// General
+// ---------------------------------------------------------------------------------------------------------------------
+
+// "GMCamera 1.0.0 (SDL 3.4.22, windows)", "... (CameraX, android)", "... (HTML5 getUserMedia)"
+[global, bind = typed_gml]
+function device_camera_get_version() : string;
+
+// What the last call that failed said
+[global, bind = typed_gml]
+function device_camera_last_error() : string;
+
+// false where no camera can work: a browser page that is not https, a system without camera support
+[global, bind = typed_gml]
+function device_camera_is_supported() : bool;
+
+// Closes every camera, stops device_camera_watch and drops every callback (running requests get Cancelled first).
+// Called at game end by itself; GMCamera works again afterwards.
+[global, finish_fn, bind = typed_gml]
+function device_camera_shutdown() : unit;
+
+// How many cameras are open (for leak checks)
+[global, bind = typed_gml]
+function device_camera_get_open_count() : int32;
+
+// Adds 0 to 4 made-up cameras "test:0"... with a moving test picture (colour bars, a moving box, a QR code and a
+// barcode), to build and test a game without a camera:
+//   test:0 front 1280x720 NV12, torch, zoom, exposure, focus    test:1 back 640x480 YUY2, sensor turned 90 degrees
+//   test:2 external 320x240 RGBA                                test:3 back 1920x1080 NV12, refuses to open (InUse)
+[global, bind = typed_gml]
+function device_camera_set_test_devices(count : int32) : int32;
+
+// Plugs a test camera in or out: what unplugging a USB camera does
+[global, bind = typed_gml]
+function device_camera_test_set_plugged(index : int32, plugged : bool) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Permission
+// ---------------------------------------------------------------------------------------------------------------------
+
+// A DeviceCameraPermission
+[global, bind = typed_gml]
+function device_camera_get_permission() : int32;
+
+// Asks the player once (Android, iOS, macOS, HTML5; elsewhere it answers Granted). Not asked again after a refusal:
+// the callback then gets Denied at once. callback(DeviceCameraPermissionResult) is called exactly once.
+// device_camera_open asks by itself when you skip this.
+[global, bind = typed_gml]
+function device_camera_request_permission(callback : func) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Devices
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Every camera there is now. HTML5: browsers tell names and the full list only after permission; the list is filled a
+// moment after the game starts (device_camera_watch says when)
+[global, bind = typed_gml, type_hint = `DeviceCameraInfo[]`]
+function device_camera_get_devices() : gmval;
+
+// Hot-plug: callback(DeviceCameraEvent) gets DeviceAdded / DeviceRemoved. Cameras that are there already are not
+// reported. Calling it again replaces the callback.
+[global, bind = typed_gml]
+function device_camera_watch(callback : func) : int32;
+
+[global, bind = typed_gml]
+function device_camera_unwatch() : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Opening and closing
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Opens a camera: device_id from device_camera_get_devices(), or "" for the one options.facing wants. Returns a handle
+// at once; callback(DeviceCameraEvent) then gets Opened or Failed, and later Disconnected, Interrupted and Resumed.
+// When it returns a negative DeviceCameraError the callback is called once with Failed too. Several cameras can be open
+// when the system allows it (most phones: one; some: front and back). options: a DeviceCameraOptions, or undefined.
+[global, bind = typed_gml]
+function device_camera_open(device_id : string, [type_hint = `DeviceCameraOptions?`] options : gmval, callback : func) : int32;
+
+// Closes it and frees its memory (device_camera_free in scripts/GMCamera_tools also frees its surfaces).
+// A photo still being taken gets Cancelled.
+[global, bind = typed_gml]
+function device_camera_close(camera : int32) : int32;
+
+// A DeviceCameraState
+[global, bind = typed_gml]
+function device_camera_get_state(camera : int32) : int32;
+
+// The camera's DeviceCameraInfo (undefined for a bad handle)
+[global, bind = typed_gml, type_hint = `DeviceCameraInfo?`]
+function device_camera_get_device(camera : int32) : gmval;
+
+// Stops and restarts the frames without giving the camera back (the last picture stays). Its light may stay on.
+[global, bind = typed_gml]
+function device_camera_set_paused(camera : int32, paused : bool) : int32;
+
+[global, bind = typed_gml, type_hint = `DeviceCameraStats?`]
+function device_camera_get_stats(camera : int32) : gmval;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Picture (device_camera_update / _draw / _get_surface in scripts/GMCamera_tools use these)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The newest frame's number: 1, 2, 3... 0 before the first one
+[global, bind = typed_gml]
+function device_camera_get_frame_id(camera : int32) : real;
+
+// The upright picture's size (turned for the way the device is held). 0 before the first frame
+[global, bind = typed_gml]
+function device_camera_get_width(camera : int32) : int32;
+
+[global, bind = typed_gml]
+function device_camera_get_height(camera : int32) : int32;
+
+// mode: a DeviceCameraMirror
+[global, bind = typed_gml]
+function device_camera_set_mirror(camera : int32, mode : int32) : int32;
+
+[global, bind = typed_gml]
+function device_camera_is_mirrored(camera : int32) : bool;
+
+// Turns the picture by hand: 0, 90, 180 or 270 degrees clockwise. -1 (the default) = by itself, from the sensor and the
+// way the device is held
+[global, bind = typed_gml]
+function device_camera_set_rotation(camera : int32, degrees : int32) : int32;
+
+// Copies the newest frame into buffer at offset as upright RGBA (device_camera_get_width * _height * 4 bytes, mirrored
+// like the game shows it when mirrored is true), for code that reads pixels. Returns the frame's number, 0 when there is
+// no frame yet, or a negative DeviceCameraError (InvalidArgument: the buffer is too small).
+[global, bind = typed_gml]
+function device_camera_read_rgba(camera : int32, [type_hint = buffer] buffer, offset : int32, mirrored : bool) : real;
+
+// For scripts/GMCamera_tools: the newest frame as it goes to the graphics card, only when it is newer than after_id.
+// The buffer starts with a 64-byte header. Returns its bytes, 0 when nothing is newer, or minus the bytes needed.
+[global, hidden, bind = typed_gml]
+function __device_camera_fetch(camera : int32, [type_hint = buffer] buffer, after_id : real, as_rgba : bool) : int32;
+
+// HTML5, for scripts/GMCamera_tools: what 0 / 1 = the stored picture's width / height, 2 = its rotation, 3 = put the
+// newest frame straight into the surface that is the target now (returns its number), 4 = into the same surface as the
+// last 3. Elsewhere Unsupported.
+[global, hidden, bind = typed_gml]
+function __device_camera_web(camera : int32, what : int32) : real;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Controls: they act on the open camera and return Unsupported when it can't do it
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global, bind = typed_gml, type_hint = `DeviceCameraControls?`]
+function device_camera_get_controls(camera : int32) : gmval;
+
+[global, bind = typed_gml]
+function device_camera_set_torch(camera : int32, on : bool) : int32;
+
+// 1 = no zoom. Kept between zoom_min and zoom_max
+[global, bind = typed_gml]
+function device_camera_set_zoom(camera : int32, zoom : real) : int32;
+
+// Brighter (+) or darker (-), in EV. Kept between exposure_min and exposure_max
+[global, bind = typed_gml]
+function device_camera_set_exposure(camera : int32, ev : real) : int32;
+
+// Focuses (and measures the light) at a point of the picture as the game shows it, 0-1. Continuous focus comes back by
+// itself after a few seconds
+[global, bind = typed_gml]
+function device_camera_set_focus_point(camera : int32, x : real, y : real) : int32;
+
+// mode: a DeviceCameraFocusMode
+[global, bind = typed_gml]
+function device_camera_set_focus_mode(camera : int32, mode : int32) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Photos
+// ---------------------------------------------------------------------------------------------------------------------
+
+// device_camera_take_photo (scripts/GMCamera_tools) calls this with the full path. name comes back as
+// DeviceCameraPhoto.path. callback(DeviceCameraPhoto) is called exactly once.
+[global, hidden, bind = typed_gml]
+function __device_camera_take_photo(camera : int32, name : string, full_path : string, [type_hint = `DeviceCameraPhotoOptions?`] options : gmval, callback : func) : int32;
+
+// HTML5: copies the finished photo's file bytes (DeviceCameraPhoto.size) into buffer. Elsewhere Unsupported.
+[global, hidden, bind = typed_gml]
+function __device_camera_photo_read([type_hint = buffer] buffer) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// QR codes and barcodes
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Looks for codes in the live picture on its own thread. callback(DeviceCameraScan) is called when the set of codes in
+// the picture changes (a new one appears, or the last one is gone: codes is then empty), not for every look.
+// Calling it again replaces the options and the callback.
+[global, bind = typed_gml]
+function device_camera_scan_start(camera : int32, [type_hint = `DeviceCameraScanOptions?`] options : gmval, callback : func) : int32;
+
+[global, bind = typed_gml]
+function device_camera_scan_stop(camera : int32) : int32;
+
+// Looks for codes once in an RGBA picture (buffer_get_surface): width * height * 4 bytes from offset. The bytes are
+// copied. formats: DeviceCameraCode values added up, 0 = any. callback(DeviceCameraScan) is called exactly once.
+[global, bind = typed_gml]
+function device_camera_scan_buffer([type_hint = buffer] buffer, offset : int32, width : int32, height : int32, formats : int32, callback : func) : int32;
