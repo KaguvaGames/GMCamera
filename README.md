@@ -180,6 +180,11 @@ extgen's HTML5 output needs). Hand written: `src/core` (frames, threads, colours
 
 `tools/gen_demo_yy.py` writes the demo project's `.yy` files and `GMCamera.yyp`.
 
+## Support
+
+GMCamera is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
+
 ## Licence
 
 GMCamera: free to use, also in games you sell. Your game's credits must say "Uses GMCamera by Kaguva Games". See [LICENSE](LICENSE).
