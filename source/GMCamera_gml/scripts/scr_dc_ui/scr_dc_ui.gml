@@ -15,6 +15,8 @@
 // The Autotest configuration (Igor --config=Autotest) runs the checks at start-up
 #macro GMCAM_AUTOTEST false
 #macro Autotest:GMCAM_AUTOTEST true
+// true only in a phone build for a person holding the phone: the autotest then starts with the real camera
+#macro GMCAM_PHONE_REAL false
 
 /// Sizes the GUI layer to the window so the short side is at most 720 units (phones in portrait or landscape,
 /// desktop windows, browsers). Call once per step from the app object.

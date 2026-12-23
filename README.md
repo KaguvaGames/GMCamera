@@ -10,8 +10,8 @@ Functions start with **`device_camera_`**: GameMaker's own `camera_*` functions 
 | Windows x64 | SDL 3 (Media Foundation) | autotest **110 of 110** (test cameras) |
 | macOS (arm64 + x86_64) | SDL 3 (AVFoundation) | autotest **110 of 110** (test cameras) |
 | HTML5 | getUserMedia | autotest **117 of 117** in headless Edge (test cameras, and Edge's made-up camera through `getUserMedia`). Not tried in Chrome, Safari or Firefox, or on a phone |
-| iOS | AVFoundation | builds and links into the demo app (device and simulator, unsigned); **never run** |
-| Android 6+ (arm64, armv7, x86_64) | CameraX 1.5.3 | the demo APK compiles and packages (arm64, x86_64, 16 KB pages); **never run** |
+| iOS | AVFoundation | **real iPhone 13:** autotest 118/0 with its real camera (2026-12-13); a person looked at the live picture: right |
+| Android 6+ (arm64, armv7, x86_64) | CameraX 1.5.3 | **real Pixel 9** (2026-12-22): the person allowed the camera; back camera 640 x 480 at about 24-30 fps, 4080 x 3072 photo, then the test-camera checks (121 passed; the one failure was the test's own optional QR wait, fixed since). No QR code was held up, so reading a code with a real camera is untried. Never run on an emulator or older Android |
 | Linux x64 | SDL 3 (V4L2) | autotest **119 of 119** on Ubuntu 24.04 (test cameras, and the kernel's made-up V4L2 webcam, `vivid`). Built on Ubuntu 22.04 |
 
 [TESTING.md](TESTING.md) says what each check covers and what still needs a person with a camera.

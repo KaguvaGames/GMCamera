@@ -24,12 +24,14 @@ PNG; three cameras at once; a camera that is in use; unplugging and plugging in;
 | Linux | `bash tools/linux/run_linux.sh` (on the VM); `REAL=1` also opens the kernel's made-up V4L2 webcam |
 | iOS, build only | `bash tools/mac/build_ios_app.sh` on the Mac: links the demo app and checks that GMCamera is really in it |
 | The hand-off from outside | `tools/windows/find_api.ps1`; on macOS and Linux `cc tools/handoff/find_api.c -ldl` and run it with the full path of the library |
-| Android | `tools/android/build_android.ps1 -Config Autotest`, then install the APK |
+| Android | `tools/android/build_android.ps1 -Config Autotest`, then install the APK. `-Real` starts with the phone's real camera (a person answers the permission question; the camera shows on screen for up to 45 s to read a QR code) |
 | The C++ engine alone | `bash tools/mac/core_test.sh` (also with the address and thread sanitizers) |
 
 ## By hand, with real cameras
 
-Not done yet: no real camera has been tested on purpose. (An early autotest opened the Windows PC's webcam by mistake:
+Real phones (by a person): the iPhone 13 (2026-12-13: live picture looked at, right) and the Pixel 9 (2026-12-22: Allow tapped,
+back camera frames, size, fps and a photo checked by the autotest). Not yet: real webcams on computers, a QR code
+held up to a real camera, "Don't allow" on a phone. (An early autotest opened the Windows PC's webcam by mistake:
 it gave an upright 640 x 480 picture with natural colours. The autotest can't do that any more.) In the demo, with "Test cameras" off:
 
 1. **Every platform:** the first camera opens, the picture is upright and not stretched; text held up to a front camera

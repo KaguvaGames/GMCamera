@@ -14,6 +14,8 @@ scan = undefined;
 scans = 0;
 photo = undefined;
 perm = undefined;
+real_ok = false;
+preview_cam = -1;
 game_steps = 0;
 mark = 0;
 buf = -1;
@@ -104,6 +106,7 @@ step_i = 0;
 step_started = false;
 step_time = 0;
 
+if (GMCAM_PHONE_REAL) real_wanted = true;   // a phone build for a person with the phone (tools/android/build_android.ps1 -Real)
 // ---------------------------------------------------------------------------------------------------------------------
 step("start", function()
 {
@@ -466,7 +469,11 @@ step("close", function()
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-if (real_wanted)
+// The default real camera. Only when asked (see real_wanted); on a phone build (GMCAM_PHONE_REAL) it comes first, so the
+// person holding the phone answers the permission question right after the start. "Don't allow" fails these checks and
+// the rest still runs. No picture leaves the device: the photo stays in the app's own files, codes are logged without
+// their text.
+add_real_steps = function()
 {
     step("permission", function()
     {
@@ -474,28 +481,74 @@ if (real_wanted)
     }, function() { return !is_undefined(perm); }, 120); // somebody has to answer
     step("open the default camera", function()
     {
-        check(!is_undefined(perm) && perm.success && perm.permission == DeviceCameraPermission.Granted, "granted " + (is_undefined(perm) ? "" : perm.message));
+        real_ok = !is_undefined(perm) && perm.success && perm.permission == DeviceCameraPermission.Granted;
+        check(real_ok, "granted " + (is_undefined(perm) ? "" : perm.message));
         check(device_camera_get_permission() == DeviceCameraPermission.Granted, "get_permission says so");
+        if (!real_ok) { cam = -1; return; }
         cam = device_camera_open("", options(640, 480, 30), on_event);
         check(cam > 0, "open the default camera");
-    }, function() { return device_camera_update(cam) && device_camera_get_frame_id(cam) > 10; }, 20);
+        preview_cam = cam;
+    }, function() { return !real_ok || (device_camera_update(cam) && device_camera_get_frame_id(cam) > 10); }, 20);
+    step("its frames for 3 s", function() { mark = real_ok ? device_camera_get_frame_id(cam) : 0; step_mark = current_time; updates = 0; },
+        function() { if (real_ok && device_camera_update(cam)) updates++; return current_time > step_mark + 3000; });
     step("the default camera", function()
     {
-        var _d = device_camera_get_device(cam);
-        say("INFO  \"" + _d.name + "\" " + string(device_camera_get_width(cam)) + " x " + string(device_camera_get_height(cam)) + ", " + string(device_camera_get_stats(cam).fps) + " fps");
-        var _phone = os_type == os_ios || os_type == os_android, _w = device_camera_get_width(cam), _h = device_camera_get_height(cam);
+        if (!real_ok) { say("INFO  no camera: permission refused"); return; }
+        var _d = device_camera_get_device(cam), _st = device_camera_get_stats(cam), _frames = device_camera_get_frame_id(cam) - mark;
+        var _w = device_camera_get_width(cam), _h = device_camera_get_height(cam);
+        say("INFO  \"" + (is_undefined(_d) ? "?" : _d.name) + "\" facing " + (is_undefined(_d) ? "?" : string(_d.facing)) + ", " + string(_w) + " x " + string(_h)
+            + ", " + string(_frames) + " frames in 3 s, stats " + string(_st.fps) + " fps, " + string(updates) + " uploads");
+        check(_frames >= 15, "frames keep coming (at least 5 a second)");
+        var _phone = os_type == os_ios || os_type == os_android;
         check((_w == 640 && _h == 480) || (_phone && _w == 480 && _h == 640), "640 x 480, or upright on a phone");
         var _s = device_camera_get_surface(cam), _c = surface_exists(_s) ? at(_s, 0.5, 0.6) : 0;
         if (_phone && surface_exists(_s) && _c == 0) say("INFO  the picture is black: does the phone lie on its back camera?");
-        else check(surface_exists(_s) && _c != 0, "a picture: " + rgb(_c));
+        else check(surface_exists(_s) && _c != 0, "a picture");   // its colour is not logged
+        if (GMCAM_PHONE_REAL)
+        {
+            say("INFO  point the camera at a QR code for up to 45 s (not counted if none)");
+            scan = undefined;
+            check(device_camera_scan_start(cam, undefined, function(_r) { if (_r.success && array_length(_r.codes) > 0) scan = _r; }) == DeviceCameraError.Ok, "scan_start");
+        }
+    }, function() { if (real_ok) device_camera_update(cam); return !GMCAM_PHONE_REAL || !real_ok || !is_undefined(scan) || current_time - step_time > 45000; }, 50);   // the code is optional: the wait itself never fails
+    step("a code, and a photo", function()
+    {
+        if (!real_ok) return;
+        if (GMCAM_PHONE_REAL)
+        {
+            device_camera_scan_stop(cam);
+            if (is_undefined(scan)) say("INFO  no code was seen (not counted)");
+            else
+            {
+                var _q = scan.codes[0];
+                say("INFO  read a code: format " + string(_q.format) + ", " + string(string_length(_q.text)) + " characters"
+                    + (_q.text == "https://example.com/gmcamera" ? ", the demo's test code" : ""));
+                check(string_length(_q.text) > 0, "the code has text");
+            }
+        }
         photo = undefined;
         device_camera_take_photo(cam, "gmcamera_autotest_real.jpg", undefined, function(_p) { photo = _p; });
-    }, function() { return !is_undefined(photo); });
+    }, function() { return !real_ok || !is_undefined(photo); }, 30);
     step("its photo", function()
     {
+        if (!real_ok) return;
         check(!is_undefined(photo) && photo.success && photo.size > 1000, "a photo " + (is_undefined(photo) ? "" : string(photo.width) + " x " + string(photo.height) + " " + photo.message));
+        if (file_exists("gmcamera_autotest_real.jpg")) file_delete("gmcamera_autotest_real.jpg");   // nobody needs to see it
         var _list = device_camera_get_devices();
         check(array_length(_list) > 0 && _list[0].name != "", "the list has names now");
+        preview_cam = -1;
         check(device_camera_free(cam) == DeviceCameraError.Ok, "close it");
     });
+};
+if (real_wanted)
+{
+    var _n = array_length(steps);
+    add_real_steps();
+    if (GMCAM_PHONE_REAL)   // first, while the person is still looking at the phone
+    {
+        var _real = [];
+        array_copy(_real, 0, steps, _n, array_length(steps) - _n);
+        array_delete(steps, _n, array_length(steps) - _n);
+        steps = array_concat(_real, steps);
+    }
 }

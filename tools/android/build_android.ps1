@@ -1,6 +1,7 @@
-param([string]$Out = "D:\gmcamera_build\android", [string]$Config = "Default")
+param([string]$Out = "$env:TEMP\GMCamera\android", [string]$Config = "Default", [switch]$Real)
 # Builds the GMCamera demo APK on this laptop, from a COPY of the project (never the repo folder).
-#   powershell -ExecutionPolicy Bypass -File tools\android\build_android.ps1 [-Config Autotest]
+#   powershell -ExecutionPolicy Bypass -File tools\android\build_android.ps1 [-Config Autotest] [-Real]
+# -Real: the autotest starts with the phone's real camera (asks for permission; for a person holding the phone)
 # Output: <Out>\gmcamera-<config>-debugkey-<yyyyMMdd-HHmm>-<commit>.apk, a release build signed with Android's
 # debug key (install it with: adb install -r <apk>).
 # Toolchain (same as PO_1's tools/build_android.ps1): D:\Android\jdk17, D:\Android\sdk, and D:\Android\gm_user, a
@@ -25,6 +26,10 @@ New-Item -ItemType Directory -Force $src | Out-Null
 # without the C++ source (thousands of files): Gradle needs only the built libraries
 robocopy $project $src /E /XD "$project\extensions\GMCamera\source" /NFL /NDL /NJH /NJS /NP | Out-Null
 $pkg = "com.kaguva.gmcamera"
+if ($Real) {   # in the copy only: the repo keeps it false
+    $ui = "$src\scripts\scr_dc_ui\scr_dc_ui.gml"
+    [IO.File]::WriteAllText($ui, [IO.File]::ReadAllText($ui).Replace("#macro GMCAM_PHONE_REAL false", "#macro GMCAM_PHONE_REAL true"))
+}
 
 $log = "$Out\igor_$stamp.log"
 Start-Process -WindowStyle Hidden "$env:ANDROID_HOME\platform-tools\adb.exe" "start-server"; Start-Sleep 3
@@ -43,7 +48,7 @@ Remove-Item "$proj\$pkg\build\outputs\apk\release\*.apk" -ErrorAction SilentlyCo
 & cmd /c "`"$proj\gradle\gradlew.bat`" -p `"$proj`" assembleRelease" *>> $log
 $apk = Get-ChildItem "$proj\$pkg\build\outputs\apk\release\*.apk" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
 if (-not $apk) { throw "No APK: see $log" }
-$final = "$Out\gmcamera-$($Config.ToLower())-debugkey-$stamp-$commit.apk"
+$final = "$Out\gmcamera-$($Config.ToLower())$(if ($Real) { '-real' })-debugkey-$stamp-$commit.apk"
 Copy-Item $apk $final
 "APK: $final ($([math]::Round((Get-Item $final).Length/1MB, 1)) MB)"
 "Log: $log"
