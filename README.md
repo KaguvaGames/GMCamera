@@ -16,6 +16,19 @@ Functions start with **`device_camera_`**: GameMaker's own `camera_*` functions 
 
 [TESTING.md](TESTING.md) says what each check covers and what still needs a person with a camera.
 
+## When to use it
+
+**A good choice for:**
+
+- The live camera picture inside your game, for selfies, photo games or a background, on six platforms.
+- Scanning QR codes and barcodes, though no code has been read with a real phone camera in our tests yet.
+
+**Better with something else:**
+
+- Showing a QR code instead of reading one: use GMQRCode, which needs no camera and no permission.
+- Only the phone's light: use GMTorch, which opens no camera picture and asks no permission on iPhone or Android.
+- Torch, zoom, exposure or focus on a computer: they work only on phones and in some browsers.
+
 ## Quick start
 
 ```gml
