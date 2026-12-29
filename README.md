@@ -195,12 +195,12 @@ extgen's HTML5 output needs). Hand written: `src/core` (frames, threads, colours
 
 ## Support
 
-GMCamera is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+GMCamera is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva
 on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
 
 ## Licence
 
-GMCamera: free to use, also in games you sell. Your game's credits must say "Uses GMCamera by Kaguva Games". See [LICENSE](LICENSE).
+GMCamera: free to use, also in games you sell. Your game's credits must say "Uses GMCamera by Kaguva". See [LICENSE](LICENSE).
 Inside: SDL 3 (zlib), ZXing-C++ (Apache 2.0) with zueci (BSD 3-clause), stb_image_write (public
 domain), and for browsers zxing-wasm (MIT). Their texts are in [third_party_licenses](third_party_licenses). A game that
 ships GMCamera should carry the ZXing and zxing-wasm notices in its credits or licence screen.
